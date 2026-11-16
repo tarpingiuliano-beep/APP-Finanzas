@@ -257,6 +257,7 @@ let ffDatos = null, audDatos = null;
 function htmlFF() {
   const f = ffDatos;
   if (!f || !f.visible) return "";
+  if (!f.cuotas) f.cuotas = { items: [], total: 0 };
   const acc = (n) => (n > 0 ? "agregar " : "quitar ") + money(Math.abs(n));
   return `<h2>Fondo del mes · ${esc(f.label)}</h2><div class="card">
     <div class="row"><b>Total a tener en el fondo</b><b>${money(f.total)}</b></div>
@@ -268,8 +269,9 @@ function htmlFF() {
 // ---- Pestaña Fondo Mercado Pago ----
 async function fondoCargar() {
   $("vista").innerHTML = `<div class="nota">Cargando…</div>`;
-  const r = await Promise.all([api("fondoFijos"), api("auditoria"), api("deuda")]);
+  const r = await Promise.all([api("fondoFijos"), api("auditoria").catch(() => null), api("deuda")]);
   ffDatos = r[0]; audDatos = r[1]; cache.deuda = r[2];
+  if (!ffDatos.cuotas) ffDatos.cuotas = { items: [], total: 0 };
   $("vista").innerHTML = htmlFondoTab();
 }
 function ffPintar() {
