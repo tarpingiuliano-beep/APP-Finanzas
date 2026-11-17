@@ -274,13 +274,14 @@ async function fondoCargar() {
   if (!ffDatos.cuotas) ffDatos.cuotas = { items: [], total: 0 };
   $("vista").innerHTML = htmlFondoTab();
 }
+function ffNorm(f) { if (f && !f.cuotas) f.cuotas = { items: [], total: 0 }; return f; }
 function ffPintar() {
   const y = window.scrollY;
   if (vistaActual === "fondo") { $("vista").innerHTML = htmlFondoTab(); window.scrollTo(0, y); }
   else if ($("ffCard")) $("ffCard").innerHTML = htmlFF();
 }
 async function ffAccion(datos, nota) {
-  try { ffDatos = await api("fondoFijos", datos); ffPintar(); }
+  try { ffDatos = ffNorm(await api("fondoFijos", datos)); ffPintar(); }
   catch (e) { if (nota) { nota.className = "nota mal"; nota.textContent = e.message; } else alert(e.message); }
 }
 function htmlFondoTab() {
@@ -353,7 +354,7 @@ function ffRepetir(i) {
 async function ffCuota(fila, fondo) {
   try {
     cache.deuda = await api("fondoCuota", { fila, fondo });
-    ffDatos = await api("fondoFijos"); ffPintar();
+    ffDatos = ffNorm(await api("fondoFijos")); ffPintar();
   } catch (e) { alert(e.message); }
 }
 function ffCuotaSel() { const v = $("ffCu").value; if (v) return ffCuota(Number(v), true); }
@@ -375,7 +376,7 @@ async function ctlResponder(tipo, btn) {
   btn.disabled = true;
   try {
     audDatos = await api("responderAuditoria", datos);
-    if (vistaActual === "fondo") { ffDatos = await api("fondoFijos"); $("vista").innerHTML = htmlFondoTab(); }
+    if (vistaActual === "fondo") { ffDatos = ffNorm(await api("fondoFijos")); $("vista").innerHTML = htmlFondoTab(); }
     else if ($("ctlCard")) $("ctlCard").innerHTML = `<div class="nota ok" style="margin:14px 4px">Anotado, gracias.</div>`;
   } catch (e) { nota.className = "nota mal"; nota.textContent = e.message; btn.disabled = false; }
 }
