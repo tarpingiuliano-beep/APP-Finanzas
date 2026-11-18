@@ -1630,10 +1630,16 @@ function apiFondoFijos(d) {
     if (!nombre) throw new Error("Falta el nombre de la fila");
     if (!(m >= 0)) throw new Error("El monto debe ser 0 o más");
     const extras = leerProp("FONDO_EXTRA", {}), clave = "x" + normTxt(nombre);
-    if (extras[clave] || fondoFijosDatos().lineas.some(l => l.clave === clave || normTxt(l.nombre) === normTxt(nombre))) throw new Error("Ya hay una fila con ese nombre");
+    if (extras[clave]) throw new Error("Ya hay una fila con ese nombre");
     extras[clave] = { nombre: nombre, monto: m };
     guardarProp("FONDO_EXTRA", extras);
+    const rep = fondoFijosDatos();   // una sola lectura: sirve para validar y para responder
+    if (rep.lineas.filter(l => l.clave === clave || normTxt(l.nombre) === normTxt(nombre)).length > 1) {
+      delete extras[clave]; guardarProp("FONDO_EXTRA", extras);
+      throw new Error("Ya hay una fila con ese nombre");
+    }
     guardarProp("FONDO_OCULTOS", leerProp("FONDO_OCULTOS", []).filter(x => x !== clave));
+    return rep;
   } else if (d.op === "borrar") {
     const c = String(d.clave || "").slice(0, 80), extras = leerProp("FONDO_EXTRA", {});
     if (!c) throw new Error("Falta la fila");

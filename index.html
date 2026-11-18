@@ -268,11 +268,14 @@ function htmlFF() {
 
 // ---- Pestaña Fondo Mercado Pago ----
 async function fondoCargar() {
-  $("vista").innerHTML = `<div class="nota">Cargando…</div>`;
-  const r = await Promise.all([api("fondoFijos"), api("auditoria").catch(() => null), api("deuda")]);
-  ffDatos = r[0]; audDatos = r[1]; cache.deuda = r[2];
-  if (!ffDatos.cuotas) ffDatos.cuotas = { items: [], total: 0 };
-  $("vista").innerHTML = htmlFondoTab();
+  // Pinta al instante lo que ya hay en memoria y actualiza en segundo plano.
+  if (ffDatos) $("vista").innerHTML = htmlFondoTab(); else $("vista").innerHTML = `<div class="nota">Cargando…</div>`;
+  const pf = api("fondoFijos"), pa = api("auditoria").catch(() => null);
+  try { ffDatos = ffNorm(await pf); } catch (e) { if (!ffDatos) throw e; }
+  audDatos = await pa;
+  if (vistaActual === "fondo") $("vista").innerHTML = htmlFondoTab();
+  // La lista de cuotas que no salen del fondo llega después, sin trabar la pantalla.
+  api("deuda").then(d => { cache.deuda = d; if (vistaActual === "fondo" && !(document.activeElement && document.activeElement.tagName === "INPUT")) ffPintar(); }).catch(() => {});
 }
 function ffNorm(f) { if (f && !f.cuotas) f.cuotas = { items: [], total: 0 }; return f; }
 function ffPintar() {
@@ -280,9 +283,21 @@ function ffPintar() {
   if (vistaActual === "fondo") { $("vista").innerHTML = htmlFondoTab(); window.scrollTo(0, y); }
   else if ($("ffCard")) $("ffCard").innerHTML = htmlFF();
 }
-async function ffAccion(datos, nota) {
-  try { ffDatos = ffNorm(await api("fondoFijos", datos)); ffPintar(); }
-  catch (e) { if (nota) { nota.className = "nota mal"; nota.textContent = e.message; } else alert(e.message); }
+let ffCola = Promise.resolve(), ffPend = 0;
+// Las acciones se encolan (en orden) y la pantalla se actualiza al toque con "optim"; el servidor confirma después.
+function ffAccion(datos, nota, optim) {
+  if (optim) { try { optim(); ffPintar(); } catch (e) {} }
+  ffPend++;
+  ffCola = ffCola.then(async () => {
+    try {
+      const r = ffNorm(await api("fondoFijos", datos));
+      if (ffPend === 1) { ffDatos = r; if (!(document.activeElement && document.activeElement.tagName === "INPUT")) ffPintar(); }
+    } catch (e) {
+      if (nota) { nota.className = "nota mal"; nota.textContent = e.message; } else alert(e.message);
+      try { ffDatos = ffNorm(await api("fondoFijos")); ffPintar(); } catch (e2) {}
+    } finally { ffPend--; }
+  });
+  return ffCola;
 }
 function htmlFondoTab() {
   const f = ffDatos, hoy = new Date(), min = hoy.getFullYear() + "-" + String(hoy.getMonth() + 1).padStart(2, "0") + "-" + String(hoy.getDate()).padStart(2, "0");
@@ -322,8 +337,9 @@ function htmlFondoTab() {
     ${(audDatos && audDatos.historial.length) ? audDatos.historial.map(h => `<div class="sub"><span>${fechaLarga(h.fecha)} · ${h.tipo === "fondo" ? "saldo del fondo" : "inversión"}</span><span>${h.tipo === "fondo" ? money(h.monto) : esc([h.prepaga && "prepaga: " + h.prepaga, h.ahorro && "ahorro: " + h.ahorro].filter(Boolean).join(" · "))}</span></div>`).join("") : ""}</div>`;
 }
 function ffSuscribir() { return ffAccion({ op: "suscribir", monto: leerMonto($("ffS").value) }); }
-function ffGuardarMonto(i) { return ffAccion({ op: "monto", clave: ffDatos.lineas[i].clave, monto: leerMonto($("ffM" + i).value) || 0 }); }
-function ffCero(i) { return ffAccion({ op: "monto", clave: ffDatos.lineas[i].clave, monto: 0 }); }
+function ffLocal(i, m) { return () => { const l = ffDatos.lineas[i]; ffDatos.total = (ffDatos.total || 0) - l.monto + m; l.monto = m; l.ajustado = true; }; }
+function ffGuardarMonto(i) { const m = leerMonto($("ffM" + i).value) || 0; return ffAccion({ op: "monto", clave: ffDatos.lineas[i].clave, monto: m }, null, ffLocal(i, m)); }
+function ffCero(i) { return ffAccion({ op: "monto", clave: ffDatos.lineas[i].clave, monto: 0 }, null, ffLocal(i, 0)); }
 function ffMenu(i) {
   const l = ffDatos.lineas[i], box = $("ffX" + i);
   if (box.innerHTML) { box.innerHTML = ""; return; }
