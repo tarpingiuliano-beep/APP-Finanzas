@@ -647,8 +647,13 @@ function tokenAccesoFcm(cuenta) {
   return token;
 }
 
+// PAUSA GENERAL: mientras la propiedad AVISOS_ACTIVOS no valga "on", no sale NINGÚN aviso (ni push ni Telegram).
+// Para reactivarlos: Configuración del proyecto → Propiedades del script → AVISOS_ACTIVOS = on.
+function avisosPausados() { return PropertiesService.getScriptProperties().getProperty("AVISOS_ACTIVOS") !== "on"; }
+
 // Devuelve cuántos celulares recibieron el aviso (0 si push no está configurado o no hay celulares).
 function enviarPush(titulo, cuerpo) {
+  if (avisosPausados()) return 0;
   const props = PropertiesService.getScriptProperties();
   const crudo = props.getProperty("FCM_SERVICE_ACCOUNT");
   const tokens = tokensPush();
@@ -678,6 +683,7 @@ function enviarPush(titulo, cuerpo) {
 // Canal único de avisos: push siempre que esté configurado; Telegram solo si CANAL_TELEGRAM = "on"
 // o si el push no pudo entregarse (así nunca se pierde un aviso).
 function avisar(titulo, cuerpo) {
+  if (avisosPausados()) return;
   let enviados = 0;
   try { enviados = enviarPush(titulo, cuerpo); } catch (e) { console.error(e.message); }
   const telegram = PropertiesService.getScriptProperties().getProperty("CANAL_TELEGRAM") === "on";
