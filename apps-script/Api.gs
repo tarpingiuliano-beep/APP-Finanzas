@@ -1455,7 +1455,15 @@ function avisoPlazosFijos(hoy) {
 // ==== Cierre de cada tarjeta: en qué resumen cae un consumo nuevo ====
 // cierre = día del mes en que cierra; vto = 0 si vence el mismo mes del cierre, 1 si vence el mes siguiente.
 // "abierto" = mes de pago del resumen que todavía no cargaste: mientras no cargues el resumen cerrado, los consumos siguen yendo al actual.
-const TARJETAS_BASE = { "Banco Ciudad": { cierre: 28, vto: 1 }, "Mercado Pago": { cierre: 5, vto: 0 } };
+const TARJETAS_BASE = { "Banco Ciudad": { cierre: 28, vto: 1, ultimoJueves: true }, "Mercado Pago": { cierre: 5, vto: 0 } };
+
+// Día del mes en que cierra el resumen. Banco Ciudad cierra el último jueves del mes (25 a 31); las demás, un día fijo.
+function diaCierre(c, anio, m0) {
+  if (!c.ultimoJueves) return c.cierre;
+  const d = new Date(anio, m0 + 1, 0);
+  while (d.getDay() !== 4) d.setDate(d.getDate() - 1);
+  return d.getDate();
+}
 
 function cfgTarjetas() {
   const crudo = PropertiesService.getScriptProperties().getProperty("TARJETAS_CFG");
@@ -1470,7 +1478,7 @@ function guardarCfgTarjetas(c) { PropertiesService.getScriptProperties().setProp
 function mesPagoCalendario(tarjeta, fecha) {
   const c = cfgTarjetas()[tarjeta] || TARJETAS_BASE["Banco Ciudad"];
   const m = mesKey(fecha);
-  const mesCierre = fecha.getDate() <= c.cierre ? m : sumarMeses(m, 1);
+  const mesCierre = fecha.getDate() <= diaCierre(c, fecha.getFullYear(), fecha.getMonth()) ? m : sumarMeses(m, 1);
   return sumarMeses(mesCierre, c.vto);
 }
 
@@ -1479,7 +1487,7 @@ function mesPagoAbierto(tarjeta, fecha) {
   const calc = mesPagoCalendario(tarjeta, fecha);
   if (!c.abierto || calc <= c.abierto) return c.abierto && calc <= c.abierto ? c.abierto : calc;
   // El calendario ya pasó al resumen siguiente, pero todavía no cargaste el cerrado: se mantiene el actual hasta 10 días después del cierre.
-  const ultCierre = fecha.getDate() >= c.cierre ? new Date(fecha.getFullYear(), fecha.getMonth(), c.cierre) : new Date(fecha.getFullYear(), fecha.getMonth() - 1, c.cierre);
+  const ultCierre = fecha.getDate() >= diaCierre(c, fecha.getFullYear(), fecha.getMonth()) ? new Date(fecha.getFullYear(), fecha.getMonth(), diaCierre(c, fecha.getFullYear(), fecha.getMonth())) : new Date(fecha.getFullYear(), fecha.getMonth() - 1, diaCierre(c, fecha.getFullYear(), fecha.getMonth() - 1));
   const dias = Math.round((new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate()) - ultCierre) / 86400000);
   return dias > 10 ? calc : c.abierto;
 }
@@ -1547,7 +1555,7 @@ function resumenesPendientes(hoy) {
   const cfg = cfgTarjetas(), cad = leerCadencias(), out = [];
   TARJETAS.forEach(t => {
     const c = cfg[t];
-    const cierre = hoy.getDate() > c.cierre ? new Date(hoy.getFullYear(), hoy.getMonth(), c.cierre) : new Date(hoy.getFullYear(), hoy.getMonth() - 1, c.cierre);
+    const cierre = hoy.getDate() > diaCierre(c, hoy.getFullYear(), hoy.getMonth()) ? new Date(hoy.getFullYear(), hoy.getMonth(), diaCierre(c, hoy.getFullYear(), hoy.getMonth())) : new Date(hoy.getFullYear(), hoy.getMonth() - 1, diaCierre(c, hoy.getFullYear(), hoy.getMonth() - 1));
     const debido = sumarMeses(mesKey(cierre), c.vto);   // mes en que vence el resumen que acaba de cerrar
     const k = Object.keys(cad).filter(x => normTxt(cad[x].nombre || x) === normTxt("Tarjeta " + t))[0];
     const vto = k ? aFecha(cad[k].vto) : null;
@@ -1815,7 +1823,7 @@ function apiControlConsumos(d) {
   const key = mesPagoAbierto(tarjeta, hoy), c = cfgTarjetas()[tarjeta];
   // El resumen "key" cierra el día c.cierre del mes (key - vto); sus consumos arrancan después del cierre anterior.
   const cierreKey = sumarMeses(key, -c.vto);
-  const desde = fechaTxt(new Date(Number(cierreKey.slice(0, 4)), Number(cierreKey.slice(5, 7)) - 2, c.cierre));
+  const desde = fechaTxt(new Date(Number(cierreKey.slice(0, 4)), Number(cierreKey.slice(5, 7)) - 2, diaCierre(c, Number(cierreKey.slice(0, 4)), Number(cierreKey.slice(5, 7)) - 2)));
   const vigentes = lineas.filter(l => !l.fecha || l.fecha > desde);
   const r = itemsTarjetaMes(tarjeta, key);
   const conc = conciliarLineas(vigentes, r.items);
