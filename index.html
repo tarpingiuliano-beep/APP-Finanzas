@@ -222,21 +222,33 @@ async function cargar(v) {
   cache[v] = d;
   if (v === "objetivo") objIdx = null;
   $("vista").innerHTML = v === "inicio" ? htmlInicio(d) : v === "objetivo" ? htmlObjetivo(d) : htmlDeuda(d);
-  if (v === "inicio") api("fondoFijos").then(x => { ffDatos = x; if ($("ffCard")) $("ffCard").innerHTML = htmlFF(); }).catch(() => {});
 }
+
+// Semáforo de cuotas sobre el ingreso: verde por debajo del tope sano, amarillo desde el tope, rojo desde la alerta.
+function semCuotas(p, lim, alerta) { return p >= (alerta || 0.15) ? "var(--bad)" : p >= (lim || 0.10) ? "#c9a24a" : "var(--ok)"; }
+function cuandoVto(dias) { return dias < 0 ? "vencida" : dias === 0 ? "hoy" : dias === 1 ? "mañana" : "en " + dias + " días"; }
 
 function htmlInicio(d) {
   const ah = ahorroDe(d.ingreso, d.resultado), ahorro = ah.monto, disp = d.resultado - ahorro;
-  const venc = d.vencimientos.length ? d.vencimientos.map((v, i) => {
-    const cuando = v.dias === 0 ? "hoy" : v.dias === 1 ? "mañana" : "en " + v.dias + " días";
-    return `<div id="vf${i}"><div class="venc"><div>${esc(v.concepto)}<small>${v.fecha}</small></div>
-      <div style="text-align:right">${money2(v.monto)}<br><span class="pill ${v.dias === 0 ? "hoy" : ""}">${cuando}</span>
-      <button class="mini" style="margin-left:6px" onclick="editarFac(${i})">Editar</button></div></div></div>`;
-  }).join("") : `<div class="vacio">Sin vencimientos cargados</div>`;
+  const pend = d.pendientes || [];
+  const lista = pend.length ? pend.map((v, i) => `<div id="vf${i}"><div class="venc"><div>${esc(v.concepto)}<small>${v.fecha}</small></div>
+      <div style="text-align:right">${money2(v.monto)}<br><span class="pill ${v.dias <= 0 ? "hoy" : ""}">${cuandoVto(v.dias)}</span>
+      <button class="mini" style="margin-left:6px" onclick="editarFac(${i})">Editar</button>
+      <button class="mini ir" onclick="pagarFac(${i})">Pagada</button></div></div></div>`).join("")
+    : `<div class="vacio">No queda nada por pagar. ✔</div>`;
+  const ret = d.retiro && d.retiro.items.length ? `<div class="sec" style="margin-top:10px"><span>Retiro de principio de mes (efectivo)</span><span>${money(d.retiro.total)}</span></div>` +
+    d.retiro.items.map(x => `<div class="sub"><span>${esc(x.nombre)}</span><span>${money(x.monto)}</span></div>`).join("") : "";
+  const sug = d.diaSugerido ? `<div class="nota">Día sugerido para pagar todo junto: <b>${fechaLarga(d.diaSugerido)}</b> (un día hábil antes del primer vencimiento pendiente).</div>` : "";
+  const pc = semCuotas(d.pctCuotas, d.limiteCuotas, d.alertaCuotas);
+  const txtCu = d.pctCuotas >= d.alertaCuotas ? "por encima de la alerta" : d.pctCuotas >= d.limiteCuotas ? "en el tope" : "dentro del tope sano";
   return `
-    <div id="ffCard">${htmlFF()}</div>
     <div id="ctlCard">${htmlControl(d.control)}</div>
-    <div class="big ${disp >= 0 ? "pos" : "neg"}"><small>Disponible de ${d.mes} (después de ahorrar)</small><b>${money(disp)}</b></div>
+    <div class="big ${d.margenUnico >= 0 ? "pos" : "neg"}"><small>Para pagos únicos en ${d.mes} (sin tocar el ahorro)</small><b>${money(d.margenUnico)}</b></div>
+    <div class="card">
+      <div class="row"><span>Cuotas sobre el ingreso</span><span style="color:${pc}"><b>● ${pct(d.pctCuotas)}</b> <small>${txtCu} (tope ${pct(d.limiteCuotas)})</small></span></div>
+      <div class="row"><span>Pagos únicos ya gastados</span><span>${money(d.pagoUnico)} <small>(${pct(d.pctUnico)})</small></span></div>
+    </div>
+    <div class="big ${disp >= 0 ? "pos" : "neg"}" style="margin-top:12px"><small>Disponible de ${d.mes} (después de ahorrar)</small><b>${money(disp)}</b></div>
     <div class="card">
       <div class="row"><span>Ingreso neto</span><span>${money(d.ingreso)}</span></div>
       <div class="row"><span>Fijos</span><span>${money(d.fijos)}</span></div>
@@ -246,9 +258,15 @@ function htmlInicio(d) {
     </div>
     <div class="nota">Es lo que pagás este mes. Lo que cargues ahora entra desde el mes que viene (o el siguiente, si marcás "siguiente resumen").</div>
     ${recordatorios(d)}
-    <h2>Próximos vencimientos</h2>
-    <div class="card">${venc}</div>
+    <h2>A pagar el día de pago · ${money2(d.totalPendiente || 0)}</h2>
+    <div class="card">${lista}${sug}${ret}</div>
     ${htmlPush()}${htmlBio()}`;
+}
+
+async function pagarFac(i) {
+  const v = cache.inicio.pendientes[i];
+  if (!confirm(`¿Marcar como pagada ${v.concepto} (${money2(v.monto)})?`)) return;
+  try { await api("pagarFactura", { fila: v.fila, original: v.concepto }); await cargar("inicio"); } catch (e) { alert(e.message); }
 }
 
 // ---- Fondo del mes (Mercado Pago) ----
@@ -267,15 +285,25 @@ function htmlFF() {
 }
 
 // ---- Pestaña Fondo Mercado Pago ----
+let fsDatos = null;
+// El fondo ya no se usa para pagar facturas: acá solo se ve lo que se cubre del fondo desde la tarjeta ("Se paga del fondo").
 async function fondoCargar() {
-  // Pinta al instante lo que ya hay en memoria y actualiza en segundo plano.
-  if (ffDatos) $("vista").innerHTML = htmlFondoTab(); else $("vista").innerHTML = `<div class="nota">Cargando…</div>`;
-  const pf = api("fondoFijos"), pa = api("auditoria").catch(() => null);
-  try { ffDatos = ffNorm(await pf); } catch (e) { if (!ffDatos) throw e; }
-  audDatos = await pa;
-  if (vistaActual === "fondo") $("vista").innerHTML = htmlFondoTab();
-  // La lista de cuotas que no salen del fondo llega después, sin trabar la pantalla.
-  api("deuda").then(d => { cache.deuda = d; if (vistaActual === "fondo" && !(document.activeElement && document.activeElement.tagName === "INPUT")) ffPintar(); }).catch(() => {});
+  $("vista").innerHTML = `<div class="nota">Cargando…</div>`;
+  const pf = api("fondoSimple"), pa = api("auditoria").catch(() => null);
+  fsDatos = await pf; audDatos = await pa;
+  if (vistaActual === "fondo") $("vista").innerHTML = htmlFondoSimple();
+}
+function htmlFondoSimple() {
+  const f = fsDatos, ult = f.ultimoSaldo;
+  const meses = f.meses.length ? f.meses.map(m => `<h2>${esc(m.label)} · ${money(m.total)}</h2><div class="card">` +
+    m.items.map(x => `<div class="sub"><span>${esc(x.nombre)}${x.tarjeta ? ` <small>· ${esc(x.tarjeta)}</small>` : ""}</span><span>${money(x.monto)}</span></div>`).join("") + `</div>`).join("")
+    : `<div class="vacio">No hay gastos marcados "Se paga del fondo" en los próximos meses.</div>`;
+  return `<div class="nota">El fondo ya no se usa para pagar facturas ni alquiler. Solo cubre lo que marques "Se paga del fondo" al cargar un consumo de tarjeta.</div>
+    ${meses}
+    <h2>Control del saldo</h2><div class="card">
+    <div class="row"><span>Último saldo anotado</span><span>${ult ? money(ult.monto) + " <small>(" + fechaLarga(ult.fecha) + ")</small>" : "—"}</span></div>
+    <div class="campo" style="margin-top:8px"><label>¿Cuánto hay hoy en el fondo?</label><input id="ctlM" type="text" inputmode="decimal"></div>
+    <button class="btn" onclick="ctlResponder('fondo', this)">Anotar saldo</button><div class="nota" id="ctlN"></div></div>`;
 }
 function ffNorm(f) { if (f && !f.cuotas) f.cuotas = { items: [], total: 0 }; return f; }
 function ffPintar() {
@@ -392,13 +420,13 @@ async function ctlResponder(tipo, btn) {
   btn.disabled = true;
   try {
     audDatos = await api("responderAuditoria", datos);
-    if (vistaActual === "fondo") { ffDatos = ffNorm(await api("fondoFijos")); $("vista").innerHTML = htmlFondoTab(); }
+    if (vistaActual === "fondo") { await fondoCargar(); }
     else if ($("ctlCard")) $("ctlCard").innerHTML = `<div class="nota ok" style="margin:14px 4px">Anotado, gracias.</div>`;
   } catch (e) { nota.className = "nota mal"; nota.textContent = e.message; btn.disabled = false; }
 }
 
 function editarFac(i) {
-  const v = cache.inicio.vencimientos[i];
+  const v = cache.inicio.pendientes[i];
   $("vf" + i).innerHTML = `<div class="edit-dia">
     <div class="campo"><label>Concepto</label><input id="fC" type="text" value="${esc(v.concepto)}"></div>
     <div class="fila" style="display:flex;gap:8px">
@@ -411,14 +439,14 @@ function editarFac(i) {
       <button class="mini" onclick="cargar('inicio')">Cancelar</button></div></div>`;
 }
 async function guardarFac(i) {
-  const v = cache.inicio.vencimientos[i];
+  const v = cache.inicio.pendientes[i];
   const datos = { fila: v.fila, original: v.concepto, concepto: $("fC").value.trim(), monto: leerMonto($("fM").value), vencimiento: $("fV").value };
   if (!datos.concepto || !(datos.monto > 0) || !datos.vencimiento) { $("fEco").className = "nota mal"; $("fEco").textContent = "Completá todos los campos."; return; }
   if (!confirm(`¿Guardar ${datos.concepto} por ${money2(datos.monto)}, vence el ${fechaCorta(datos.vencimiento)}?`)) return;
   try { await api("editarFactura", datos); await cargar("inicio"); } catch (e) { $("fEco").className = "nota mal"; $("fEco").textContent = e.message; }
 }
 async function borrarFac(i) {
-  const v = cache.inicio.vencimientos[i];
+  const v = cache.inicio.pendientes[i];
   if (!confirm(`¿Borrar la factura ${v.concepto} (${money2(v.monto)})?`)) return;
   try { await api("borrarFactura", { fila: v.fila, original: v.concepto }); await cargar("inicio"); } catch (e) { alert(e.message); }
 }
@@ -513,9 +541,26 @@ function htmlObjetivo(d) {
       <div class="row"><span>Meses que llegan a la meta</span><span>${cumplen} de ${meses.length}</span></div>
       ${real}
     </div>
+    ${d.ahorroReal ? `<h2>Ahorro real de ${esc(meses[0].labelLargo)}</h2><div class="card">
+      <div class="row"><span>Aportado a inversiones</span><span><b>${money(d.ahorroReal.aportado)}</b></span></div>
+      <div class="row"><span>Meta del mes</span><span>${money(d.ahorroReal.meta)}</span></div>
+      <div class="hbar" style="height:12px;margin:6px 0 4px"><i style="width:${Math.max(0, Math.min(100, d.ahorroReal.meta ? d.ahorroReal.aportado / d.ahorroReal.meta * 100 : 0))}%"></i></div>
+      <div class="nota" style="margin:2px 0 0">Suma las compras que registres en Inversión durante el mes (en dólares, al oficial).</div></div>` : ""}
+    <h2>Cuotas y pagos únicos sobre el ingreso</h2>
+    <div class="card">${htmlTablaPct(cerrados.concat(meses))}
+      <div class="nota" style="margin:8px 0 0">Tope sano de cuotas: ${pct(0.10)} · alerta desde ${pct(0.15)}.</div></div>
     <h2>Mes por mes</h2>
     <div id="objMes">${htmlObjMes()}</div>
     <div class="vacio" style="text-align:left">Proyección con lo ya comprometido (fijos, cuotas y consumos cargados). No incluye gastos que todavía no cargaste. Cada mes se congela al terminar.</div>`;
+}
+
+function htmlTablaPct(lista) {
+  const filas = lista.filter(m => m.ingreso > 0).map(m => {
+    const pc = (m.cuotas || 0) / m.ingreso, pu = (m.unico || 0) / m.ingreso;
+    return `<div class="row"><span>${esc(m.label)}${m.estado === "cerrado" ? "" : m.estado === "actual" ? " <small>(en curso)</small>" : ""}</span>
+      <span style="color:${semCuotas(pc)}">● cuotas ${pct(pc)}</span><span>únicos ${pct(pu)}</span></div>`;
+  }).join("");
+  return filas || `<div class="vacio">Sin datos todavía.</div>`;
 }
 
 // Ahorro del mes: el 20% si se llega; si no, el porcentaje entero más alto que alcanza con lo que queda del ingreso.
@@ -566,6 +611,7 @@ function htmlObjMes() {
       ${sec}
       <div class="sec"><span>Total a pagar</span><span>${money(m.total)}</span></div>
       <div class="sec"><span>Te queda</span><span style="color:${m.resultado >= 0 ? "var(--ok)" : "var(--bad)"}">${money(m.resultado)}</span></div>
+      <div class="row"><span>Cuotas sobre el ingreso</span><span style="color:${semCuotas(m.ingreso ? (m.cuotas || 0) / m.ingreso : 0)}"><b>● ${pct(m.ingreso ? (m.cuotas || 0) / m.ingreso : 0)}</b></span></div>
       <div class="row"><span>Meta de ahorro (${pct(0.2)} del ingreso)</span><span>${money(m.meta)}</span></div>
       <div class="row"><span><b>Ahorro recomendado</b></span><span><b>${rec.txt}</b></span></div>
       <div class="nota" style="margin:2px 0 0">${rec.nota}</div>
@@ -654,6 +700,21 @@ function htmlCargar() {
     <div id="cItems"></div>`;
 }
 
+// Simulación: cuánto pesarían las cuotas sobre el ingreso en los meses en que corre la cuota nueva.
+let objPend = null;
+function simularCuota(m, n, sig) {
+  if (!cache.objetivo) { if (!objPend) objPend = api("objetivo").then(d => { cache.objetivo = d; objPend = null; if (vistaActual === "cargar" && $("cNota")) previa(); }).catch(() => { objPend = null; }); return; }
+  const ms = cache.objetivo.meses, ini = sig ? 2 : 1;
+  let peor = null;
+  for (let i = ini; i < Math.min(ms.length, ini + n); i++) {
+    const p = ms[i].ingreso ? ((ms[i].cuotas || 0) + m) / ms[i].ingreso : 0;
+    if (!peor || p > peor.p) peor = { p, label: ms[i].labelLargo };
+  }
+  if (!peor) return;
+  const lim = 0.10, al = 0.15, c = semCuotas(peor.p, lim, al);
+  $("cNota").innerHTML += `<br><span style="color:${c}"><b>● Con esta cuota, tus cuotas llegarían al ${pct(peor.p)} del ingreso (${esc(peor.label)})</b></span> · tope sano ${pct(lim)}${peor.p >= al ? " · superás la alerta" : peor.p >= lim ? " · superás el tope" : ""}.`;
+}
+
 function setTipo(t) { tipoCarga = t; $("vista").innerHTML = htmlCargar(); }
 
 // Acepta "45833", "45.833" o "45.833,50".
@@ -684,6 +745,7 @@ function previa() {
   if (m > 0) partes.push(tipoCarga === "cuotas" && n >= 2 ? `${n} cuotas de ${money2(m)} · total ${money2(m * n)}` : money2(m));
   if (tipoCarga !== "factura") partes.push(`se paga por primera vez en ${mesPago(sig, $("cTarjeta") ? $("cTarjeta").value : "")}`);
   $("cNota").textContent = partes.join(" · ");
+  if (tipoCarga === "cuotas" && m > 0 && n >= 2) simularCuota(m, n, sig);
 }
 
 async function enviarCarga() {

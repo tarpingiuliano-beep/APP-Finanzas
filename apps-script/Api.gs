@@ -27,6 +27,8 @@ function doPost(e) {
     if (body.accion === "leerFoto") return respuesta({ ok: true, data: apiLeerFoto(body.datos || {}) });
     if (body.accion === "objetivo") return respuesta({ ok: true, data: apiObjetivo() });
     if (body.accion === "editarFactura") return respuesta({ ok: true, data: apiEditarFactura(body.datos || {}) });
+    if (body.accion === "pagarFactura") return respuesta({ ok: true, data: apiPagarFactura(body.datos || {}) });
+    if (body.accion === "fondoSimple") return respuesta({ ok: true, data: apiFondoSimple() });
     if (body.accion === "borrarFactura") return respuesta({ ok: true, data: apiBorrarFactura(body.datos || {}) });
     if (body.accion === "fondoFijos") return respuesta({ ok: true, data: apiFondoFijos(body.datos || {}) });
     if (body.accion === "fijosEditables") return respuesta({ ok: true, data: calcularFijos().items.filter(f => f.editable && f.fila).map(f => ({ nombre: f.nombre, fila: f.fila, desde: f.desde, hasta: f.hasta })) });
@@ -88,6 +90,9 @@ function leerFlujo() {
 // el mes siguiente a cargarla (o dos meses después si se tilda "siguiente resumen"), así que cargar
 // cosas hoy no mueve el resultado del mes en curso.
 const META_AHORRO = 0.2; // objetivo: ahorrar el 20% del ingreso
+const LIMITE_CUOTAS = 0.10;   // tope sano de cuotas sobre el ingreso (amarillo desde acá)
+const ALERTA_CUOTAS = 0.15;   // rojo desde acá
+const FONDO_PAGOS = false;    // el fondo de Mercado Pago ya NO se usa para pagar facturas (solo "Se paga del fondo" en consumos de tarjeta)
 const PRECIO_SESION = 60000; // psicoanalista: valor por sesión (una por viernes)
 const PRIMER_MES_SESIONES = "2026-11";
 let MEMO = {};
@@ -154,6 +159,12 @@ function ingresoManual() {
   return 0;
 }
 
+// ¿Ya pasó el vencimiento del resumen de esa tarjeta en ese mes? (Ciudad vence ~11-16, MP el 10; se toma el día 16 como tope de Ciudad.)
+function vencioResumen(tarjeta, key) {
+  const dia = /mercado/i.test(tarjeta) ? 10 : 16;
+  return fechaTxt(new Date()) > key + "-" + ("0" + dia).slice(-2);
+}
+
 let SINC_HECHO = false;
 function proyectar(n) {
   if (!SINC_HECHO) { SINC_HECHO = true; try { sincronizarFijos(); } catch (e) { console.error("sincronizarFijos: " + e.message); } }
@@ -183,12 +194,18 @@ function proyectar(n) {
       const t = c.tarjeta ? c.tarjeta.replace(/^tarjeta\s+/i, "") : "Otras cuotas";
       (porTarjeta[t] = porTarjeta[t] || []).push(item);
     });
-    consumos.filter(c => c.pago === key && c.fondo).forEach(c => delFondo.push({ nombre: c.concepto, monto: c.monto, nota: "un pago", tarjeta: c.tarjeta }));
+    // Consumos extraordinarios ("Se paga del fondo"): desaparecen solos pasado el vencimiento del resumen de su tarjeta.
+    consumos.filter(c => c.pago === key && c.fondo && !(k === 0 && vencioResumen(c.tarjeta, key))).forEach(c => delFondo.push({ nombre: c.concepto, monto: c.monto, nota: "un pago", tarjeta: c.tarjeta }));
     if (delFondo.length) secciones.splice(1, 0, { titulo: "Se paga del fondo", tipo: "fondo", items: delFondo });
     if (prestamo.length) secciones.push({ titulo: "Préstamo", tipo: "cuotas", items: prestamo });
     Object.keys(porTarjeta).sort().forEach(t => secciones.push({ titulo: "Cuotas " + t, tipo: "cuotas", items: porTarjeta[t] }));
     if (descuento.length) secciones.push({ titulo: "Descuento de alquiler", tipo: "cuotas", items: descuento });
-    const un = consumos.filter(c => c.pago === key && !c.fondo).map(c => ({ nombre: c.concepto, monto: c.monto, nota: c.tarjeta }));
+    // Un consumo que ya está como fijo (universidad, Movistar, Starlink…) no se cuenta de nuevo como pago único.
+    const fijosMes = cf.items.filter(f => (!f.desde || key >= f.desde) && (!f.hasta || key <= f.hasta)).map(f => claveFijo(f.nombre)).filter(n => n.length >= 5);
+    const esFijo = (c) => { const n = normTxt(c.concepto); return fijosMes.some(f => n.indexOf(f) >= 0 || (n.length >= 5 && f.indexOf(n) >= 0)); };
+    const todosUn = consumos.filter(c => c.pago === key && !c.fondo);
+    const un = todosUn.filter(c => !esFijo(c)).map(c => ({ nombre: c.concepto, monto: c.monto, nota: c.tarjeta }));
+    const dup = todosUn.filter(esFijo).reduce((a, c) => a + c.monto, 0);
     if (un.length) secciones.push({ titulo: "Consumos de un pago", tipo: "unico", items: un });
 
     secciones.forEach(sc => { sc.total = sc.items.reduce((a, x) => a + x.monto, 0); });
@@ -198,7 +215,9 @@ function proyectar(n) {
     meses.push({
       key: key, label: MESES_ES[m0] + " " + String(anio).slice(2), labelLargo: MESES_LARGO[m0] + " " + anio, estado: k === 0 ? "actual" : "futuro",
       ingreso: ingreso, fijos: suma("fijos"), cuotas: suma("cuotas"), unico: suma("unico"), fondo: suma("fondo"), secciones: secciones,
-      total: total, resultado: resultado, pct: ingreso ? resultado / ingreso : 0, meta: meta, vsMeta: resultado - meta
+      total: total, resultado: resultado, pct: ingreso ? resultado / ingreso : 0, meta: meta, vsMeta: resultado - meta,
+      pctCuotas: ingreso ? suma("cuotas") / ingreso : 0, pctUnico: ingreso ? suma("unico") / ingreso : 0, yaEnFijos: dup,
+      margenUnico: ingreso - suma("fijos") - suma("cuotas") - meta - suma("unico")   // lo que queda para pagos únicos sin tocar la meta de ahorro
     });
   }
   return meses;
@@ -268,14 +287,51 @@ function apiInicio() {
   vencimientos.sort((a, b) => a._t - b._t);
   vencimientos.forEach(v => delete v._t);
 
+  const pp = panelPagos(hoy, m);
   return {
     mes: m.labelLargo, ingreso: m.ingreso, fijos: m.fijos, cuotas: m.cuotas,
     pagoUnico: m.unico, resultado: m.resultado,
+    margenUnico: m.margenUnico, meta: m.meta, pctCuotas: m.pctCuotas, pctUnico: m.pctUnico, limiteCuotas: LIMITE_CUOTAS, alertaCuotas: ALERTA_CUOTAS,
+    pendientes: pp.pendientes, totalPendiente: pp.total, diaSugerido: pp.diaSugerido, retiro: pp.retiro,
     vencimientos: vencimientos.slice(0, 10),
     recordatorios: recordatoriosCarga(hoy),
     resumenes: resumenesPendientes(hoy),
     control: auditoriaPendiente()
   };
+}
+
+// Panel del "día de pago": todo lo que falta pagar (facturas y resúmenes sin marcar como pagados) y el retiro de principio de mes.
+function panelPagos(hoy, m) {
+  const tz = Session.getScriptTimeZone();
+  const datos = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_FACTURAS).getDataRange().getValues();
+  const pendientes = [];
+  for (let i = 1; i < datos.length; i++) {
+    const f = datos[i];
+    if (!f[0] || f[7] === "Pagado") continue;
+    const vto = aFecha(f[3]);
+    if (!vto) continue;
+    pendientes.push({ fila: i + 1, concepto: String(f[0]), monto: Number(f[2]) || 0, iso: fechaTxt(vto), fecha: Utilities.formatDate(vto, tz, "dd/MM/yyyy"),
+      dias: Math.round((vto - hoy) / 86400000), tipo: String(f[1] || "") });
+  }
+  pendientes.sort((a, b) => a.iso < b.iso ? -1 : 1);
+  const total = pendientes.reduce((a, x) => a + x.monto, 0);
+  let diaSugerido = "";
+  if (pendientes.length) {
+    const d = aFecha(pendientes[0].iso); d.setDate(d.getDate() - 1);
+    while (!esHabil(d)) d.setDate(d.getDate() - 1);
+    diaSugerido = d < hoy ? fechaTxt(hoy) : fechaTxt(d);
+  }
+  const fijos = (m.secciones.filter(s => s.tipo === "fijos")[0] || { items: [] }).items;
+  const desc = m.secciones.filter(sc => sc.titulo === "Descuento de alquiler").reduce((a, sc) => a + sc.total, 0);   // negativo: cuotas que se descuentan del alquiler
+  const items = fijos.filter(x => /alquiler|psicoan|analista/i.test(x.nombre)).map(x => ({ nombre: x.nombre + (/alquiler/i.test(x.nombre) && desc ? " (neto de descuentos)" : ""), monto: x.monto + (/alquiler/i.test(x.nombre) ? desc : 0) }));
+  return { pendientes: pendientes, total: total, diaSugerido: diaSugerido, retiro: { items: items, total: items.reduce((a, x) => a + x.monto, 0) } };
+}
+
+// Marca una factura (o resumen de tarjeta) como pagada: sale del panel de pendientes y queda lista para la limpieza.
+function apiPagarFactura(d) {
+  const f = filaFactura(d);
+  f.hoja.getRange(f.fila, 8).setValue(d.pagada === false ? "Avisado" : "Pagado");
+  return { pagada: d.pagada !== false };
 }
 
 function apiDeuda() {
@@ -292,10 +348,24 @@ function apiDeuda() {
   return { total: cuotas.reduce((a, c) => a + c.monto * c.restantes, 0), meses: meses, cuotas: cuotas };
 }
 
+// Ahorro real del mes: lo aportado a inversiones (compras en MovInv) contra la meta del mes.
+function ahorroRealMes(m) {
+  let aportado = 0;
+  try {
+    const usd = dolarOficial();
+    const pos = {}; leerPos().forEach(p => { pos[p.id] = p; });
+    leerMov().filter(x => x.tipo === "compra" && x.fecha.slice(0, 7) === m.key && x.nota !== "Alta").forEach(x => {
+      const p = pos[x.id]; if (p && p.cartera === "Fondo de cuotas") return;
+      aportado += (p && p.moneda === "USD") ? x.monto * usd : x.monto;
+    });
+  } catch (e) { console.error("ahorroReal: " + e.message); }
+  return { mes: m.key, aportado: Math.round(aportado), meta: Math.round(m.meta) };
+}
+
 function apiObjetivo() {
   const meses = proyectar(12);
   guardarFoto(meses[0]);
-  return { pasados: leerCierres(meses[0].key), meses: meses };
+  return { pasados: leerCierres(meses[0].key), meses: meses, ahorroReal: ahorroRealMes(meses[0]) };
 }
 
 // ==== Carga desde la app: consumos en cuotas y consumos de un solo pago ====
@@ -1603,7 +1673,18 @@ function difFondoConcepto(concepto) {
   return { nombre: l.nombre, dif: l.dif };
 }
 
+// Fondo simplificado: solo lo que se cubre del fondo desde la tarjeta ("Se paga del fondo") en los próximos meses.
+function apiFondoSimple() {
+  const meses = proyectar(4).map(m => {
+    const sc = m.secciones.filter(x => x.tipo === "fondo")[0];
+    const items = sc ? sc.items.map(i => ({ nombre: i.nombre, monto: i.monto, nota: i.nota || "", tarjeta: i.tarjeta || "" })) : [];
+    return { key: m.key, label: m.labelLargo, items: items, total: items.reduce((a, i) => a + i.monto, 0) };
+  }).filter(m => m.items.length);
+  return { meses: meses, ultimoSaldo: ultimoControl("fondo"), historial: leerControles(8) };
+}
+
 function apiFondoFijos(d) {
+  if (!FONDO_PAGOS) return { visible: false, lineas: [], cuotas: { items: [], total: 0 }, total: 0, suscripto: null, dif: null, label: "", ocultos: 0, ultimoSaldo: ultimoControl("fondo") };
   const key = mesKey(new Date());
   const todo = estadoFondo(), est = todo[key] || {};
   est.repetir = est.repetir || {}; est.avisos = est.avisos || {};
@@ -1665,6 +1746,7 @@ function apiFondoFijos(d) {
 
 // Avisos del día [[título, cuerpo], …]; se llama desde checkAvisos (una vez por día).
 function fondoAvisos(hoy) {
+  if (!FONDO_PAGOS) return [];
   hoy = new Date(hoy); hoy.setHours(0, 0, 0, 0);
   const key = mesKey(hoy), todo = estadoFondo();
   const est = todo[key] || {};

@@ -18,7 +18,9 @@ function limpiarFacturas() {
     if (!f[0]) continue;
     const vto = aFecha(f[3]);
     if (!vto || vto >= hoy) continue;                 // todavía no venció
-    if (f[5] === "Pendiente" || f[7] === "Pendiente") continue; // falta algún aviso
+    const pagada = f[7] === "Pagado";
+    const dias = Math.round((hoy - vto) / 86400000);
+    if (!pagada && dias < 30) continue;                // las no pagadas se conservan 30 días tras vencer (con los avisos pausados, no hay "Avisado")
     const clave = String(f[0]).trim();
     const guardada = ultima[clave] ? aFecha(ultima[clave]) : null;
     if (!guardada || vto > guardada) ultima[clave] = Utilities.formatDate(vto, Session.getScriptTimeZone(), "yyyy-MM-dd");
