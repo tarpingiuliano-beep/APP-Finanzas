@@ -266,11 +266,11 @@ function leerCierres(hastaKey) {
 function apiInicio() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const tz = Session.getScriptTimeZone();
-  const meses = proyectar(1);
+  const meses = proyectar(2);
   guardarFoto(meses[0]);
-  const m = meses[0];
-
   const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  const m = meses[mesVigenteIdx(hoy)];   // desde el 15 el mes en curso ya está pago: se muestra el siguiente
+
   const datos = ss.getSheetByName(SHEET_FACTURAS).getDataRange().getValues();
   const vencimientos = [];
   for (let i = 1; i < datos.length; i++) {
@@ -299,6 +299,9 @@ function apiInicio() {
     control: auditoriaPendiente()
   };
 }
+
+// Criterio único de la app: cada mes es lo que se paga a principios de ese mes. Desde el día 15 el mes en curso ya está pago y pasa a mostrarse el siguiente.
+function mesVigenteIdx(hoy) { return (hoy || new Date()).getDate() >= 15 ? 1 : 0; }
 
 // Panel del "día de pago": todo lo que falta pagar (facturas y resúmenes sin marcar como pagados) y el retiro de principio de mes.
 function panelPagos(hoy, m) {
@@ -348,24 +351,31 @@ function apiDeuda() {
   return { total: cuotas.reduce((a, c) => a + c.monto * c.restantes, 0), meses: meses, cuotas: cuotas };
 }
 
-// Ahorro real del mes: lo aportado a inversiones (compras en MovInv) contra la meta del mes.
-function ahorroRealMes(m) {
-  let aportado = 0;
+// Ahorro real: lo que efectivamente se aportó a inversiones (compras registradas en MovInv, en pesos; los USD al oficial) y lo que valen hoy las carteras de ahorro.
+// El "Saldo inicial" (lo que ya había cuando se cargó cada activo) no cuenta como ahorro del mes.
+function aportesDatos() {
+  const out = { porMes: {}, total: 0, patrimonio: 0 };
   try {
     const usd = dolarOficial();
     const pos = {}; leerPos().forEach(p => { pos[p.id] = p; });
-    leerMov().filter(x => x.tipo === "compra" && x.fecha.slice(0, 7) === m.key && x.nota !== "Alta").forEach(x => {
-      const p = pos[x.id]; if (p && p.cartera === "Fondo de cuotas") return;
-      aportado += (p && p.moneda === "USD") ? x.monto * usd : x.monto;
+    leerMov().filter(x => x.tipo === "compra" && x.nota !== "Saldo inicial").forEach(x => {
+      const p = pos[x.id]; if (!p || p.cartera === "Fondo de cuotas") return;
+      const v = p.moneda === "USD" ? x.monto * usd : x.monto;
+      const k = x.fecha.slice(0, 7);
+      out.porMes[k] = (out.porMes[k] || 0) + v; out.total += v;
     });
-  } catch (e) { console.error("ahorroReal: " + e.message); }
-  return { mes: m.key, aportado: Math.round(aportado), meta: Math.round(m.meta) };
+    Object.keys(pos).forEach(id => { const p = pos[id]; if (p.cartera === "Fondo de cuotas") return; out.patrimonio += p.moneda === "USD" ? p.valor * usd : p.valor; });
+  } catch (e) { console.error("aportes: " + e.message); }
+  Object.keys(out.porMes).forEach(k => { out.porMes[k] = Math.round(out.porMes[k]); });
+  out.total = Math.round(out.total); out.patrimonio = Math.round(out.patrimonio);
+  return out;
 }
 
 function apiObjetivo() {
   const meses = proyectar(12);
   guardarFoto(meses[0]);
-  return { pasados: leerCierres(meses[0].key), meses: meses, ahorroReal: ahorroRealMes(meses[0]) };
+  const ap = aportesDatos(), vi = mesVigenteIdx(new Date());
+  return { pasados: leerCierres(meses[0].key), meses: meses, vigente: vi, aportes: ap.porMes, aportadoTotal: ap.total, patrimonio: ap.patrimonio };
 }
 
 // ==== Carga desde la app: consumos en cuotas y consumos de un solo pago ====

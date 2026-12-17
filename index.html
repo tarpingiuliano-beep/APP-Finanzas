@@ -243,12 +243,15 @@ function htmlInicio(d) {
   const txtCu = d.pctCuotas >= d.alertaCuotas ? "por encima de la alerta" : d.pctCuotas >= d.limiteCuotas ? "en el tope" : "dentro del tope sano";
   return `
     <div id="ctlCard">${htmlControl(d.control)}</div>
-    <div class="big ${d.margenUnico >= 0 ? "pos" : "neg"}"><small>Para pagos únicos en ${d.mes} (sin tocar el ahorro)</small><b>${money(d.margenUnico)}</b></div>
-    <div class="card">
+    <div class="big ${d.margenUnico >= 0 ? "pos" : "neg"}"><small>${d.margenUnico >= 0 ? "Podés gastar con tarjeta" : "Ya te pasaste con la tarjeta"} · se paga en ${d.mes}</small><b>${money(Math.abs(d.margenUnico))}</b></div>
+    <div class="nota" style="margin:6px 4px 0">${d.margenUnico >= 0
+      ? `Es lo que queda de tu ingreso de ${d.mes} después de fijos, cuotas, ahorro (${pct(0.2)}) y los consumos de un pago ya cargados.`
+      : `Entre fijos, cuotas, ahorro (${pct(0.2)}) y consumos de un pago ya cargados superás tu ingreso de ${d.mes} por esta cifra: o recortás gastos, o ahorrás menos.`}</div>
+    <div class="card" style="margin-top:10px">
       <div class="row"><span>Cuotas sobre el ingreso</span><span style="color:${pc}"><b>● ${pct(d.pctCuotas)}</b> <small>${txtCu} (tope ${pct(d.limiteCuotas)})</small></span></div>
       <div class="row"><span>Pagos únicos ya gastados</span><span>${money(d.pagoUnico)} <small>(${pct(d.pctUnico)})</small></span></div>
     </div>
-    <div class="big ${disp >= 0 ? "pos" : "neg"}" style="margin-top:12px"><small>Disponible de ${d.mes} (después de ahorrar)</small><b>${money(disp)}</b></div>
+    <div class="big ${disp >= 0 ? "pos" : "neg"}" style="margin-top:12px"><small>Te queda en ${d.mes} (después de ahorrar)</small><b>${money(disp)}</b></div>
     <div class="card">
       <div class="row"><span>Ingreso neto</span><span>${money(d.ingreso)}</span></div>
       <div class="row"><span>Fijos</span><span>${money(d.fijos)}</span></div>
@@ -452,7 +455,7 @@ async function borrarFac(i) {
 }
 
 function recordatorios(d) {
-  const r = d.recordatorios || [], rs = d.resumenes || [];
+  const r = d.recordatorios || [], rs = [];   // el aviso de "resumen de tarjeta sin cargar" ya no se muestra
   if (!r.length && !rs.length) return "";
   return `<h2>Falta cargar</h2><div class="card">` + rs.map(x => `<div class="venc"><div>Resumen ${esc(x.tarjeta)}<small>Cerró el ${fechaCorta(x.cerro)} · falta agendar el vencimiento</small></div>
     <div style="display:flex;gap:6px"><button class="mini ir" onclick="cargar('deuda')">Cargar</button></div></div>`).join("") + r.map((x, i) => `<div class="venc"><div>${esc(x.concepto)}<small>Último vencimiento ${fechaCorta(x.ultimoVto)}</small></div>
@@ -522,36 +525,39 @@ let objIdx = null, objTodos = [];
 const pct = (x) => (x * 100).toFixed(1).replace(".", ",") + "%";
 
 function htmlObjetivo(d) {
-  const meses = d.meses;
-  objTodos = (d.pasados || []).concat(meses);
-  if (objIdx === null) objIdx = (d.pasados || []).length;
-  const meta = meses.reduce((s, m) => s + m.meta, 0), acum = meses.reduce((s, m) => s + m.resultado, 0);
-  const cumplen = meses.filter(m => m.vsMeta >= 0).length;
-  const pctTotal = meta ? acum / meta : 0, dif = acum - meta;
-  const color = pctTotal >= 1 ? "var(--green)" : pctTotal >= 0.6 ? "var(--sand)" : "var(--rose)";
-  const cerrados = d.pasados || [];
-  const real = cerrados.length ? `<div class="row"><span>Meses ya cerrados (${cerrados.length})</span><span>${money(cerrados.reduce((s, m) => s + m.resultado, 0))} de ${money(cerrados.reduce((s, m) => s + m.meta, 0))}</span></div>` : "";
+  const vi = d.vigente || 0, meses = d.meses.slice(vi), cerrados = d.pasados || [], ap = d.aportes || {};
+  objTodos = cerrados.concat(meses);
+  if (objIdx === null) objIdx = cerrados.length;
+  const m0 = meses[0], hecho = ap[m0.key] || 0, metaMes = Math.round(m0.meta);
+  const color = d.aportadoTotal > 0 ? "var(--green)" : "var(--sand)";
+  const fila = (m) => {
+    const ah = ap[m.key] || 0, libre = m.resultado;
+    return `<div class="sec" style="margin-top:8px"><span>${esc(m.labelLargo)}${m.estado === "cerrado" ? "" : ' <small style="font-weight:400">(proyectado)</small>'}</span><span>${money(ah)} <small style="font-weight:400">ahorrado</small></span></div>
+      <div class="sub"><span>Libre después de fijos, cuotas y únicos</span><span style="color:${libre >= 0 ? "var(--ok)" : "var(--bad)"}">${money(libre)}</span></div>
+      <div class="sub"><span>Meta (${pct(0.2)} del ingreso)</span><span>${money(m.meta)}</span></div>`;
+  };
   return `
-    <div class="big" style="background:${color}"><small>Ahorro proyectado a 12 meses</small><b>${money(acum)}</b></div>
+    <div class="big" style="background:${color}"><small>Ahorrado de verdad (aportes registrados en Inversión)</small><b>${money(d.aportadoTotal || 0)}</b></div>
     <div class="card">
-      <div class="row"><span>Objetivo (${pct(0.2)} del ingreso)</span><span>${money(meta)}</span></div>
-      <div class="hbar" style="height:12px;margin:6px 0 10px"><i style="width:${Math.max(0, Math.min(100, pctTotal * 100))}%"></i></div>
-      <div class="row"><span>Avance</span><span><b>${pct(pctTotal)}</b></span></div>
-      <div class="row"><span>${dif >= 0 ? "Por encima del objetivo" : "Falta para el objetivo"}</span><span style="color:${dif >= 0 ? "var(--ok)" : "var(--bad)"}">${money(Math.abs(dif))}</span></div>
-      <div class="row"><span>Meses que llegan a la meta</span><span>${cumplen} de ${meses.length}</span></div>
-      ${real}
+      <div class="row"><span>Hoy tenés en inversiones</span><span><b>${money(d.patrimonio || 0)}</b></span></div>
+      <div class="nota" style="margin:2px 0 0">Retiro, Prepaga y Ahorro general (dólares al oficial). Es el saldo total, no lo que ahorraste este mes.</div>
     </div>
-    ${d.ahorroReal ? `<h2>Ahorro real de ${esc(meses[0].labelLargo)}</h2><div class="card">
-      <div class="row"><span>Aportado a inversiones</span><span><b>${money(d.ahorroReal.aportado)}</b></span></div>
-      <div class="row"><span>Meta del mes</span><span>${money(d.ahorroReal.meta)}</span></div>
-      <div class="hbar" style="height:12px;margin:6px 0 4px"><i style="width:${Math.max(0, Math.min(100, d.ahorroReal.meta ? d.ahorroReal.aportado / d.ahorroReal.meta * 100 : 0))}%"></i></div>
-      <div class="nota" style="margin:2px 0 0">Suma las compras que registres en Inversión durante el mes (en dólares, al oficial).</div></div>` : ""}
+    <h2>${esc(m0.labelLargo)}: tu meta de ahorro</h2>
+    <div class="card">
+      <div class="row"><span>Meta del mes (${pct(0.2)} del ingreso)</span><span>${money(metaMes)}</span></div>
+      <div class="row"><span>Aportado hasta ahora</span><span><b>${money(hecho)}</b></span></div>
+      <div class="hbar" style="height:12px;margin:6px 0 4px"><i style="width:${Math.max(0, Math.min(100, metaMes ? hecho / metaMes * 100 : 0))}%"></i></div>
+      <div class="row"><span>${hecho >= metaMes ? "Meta cumplida" : "Te falta aportar"}</span><span style="color:${hecho >= metaMes ? "var(--ok)" : "var(--bad)"}">${money(Math.max(0, metaMes - hecho))}</span></div>
+      <div class="nota" style="margin:2px 0 0">Se suma cuando registrás una compra o un aporte en Inversión. "Libre" (abajo) es lo que te sobra en el papel; "ahorrado" es lo que realmente pusiste.</div>
+    </div>
+    <h2>Mes por mes</h2>
+    <div class="card">${cerrados.concat(meses).map(fila).join("")}</div>
     <h2>Cuotas y pagos únicos sobre el ingreso</h2>
     <div class="card">${htmlTablaPct(cerrados.concat(meses))}
       <div class="nota" style="margin:8px 0 0">Tope sano de cuotas: ${pct(0.10)} · alerta desde ${pct(0.15)}.</div></div>
-    <h2>Mes por mes</h2>
+    <h2>Detalle de un mes</h2>
     <div id="objMes">${htmlObjMes()}</div>
-    <div class="vacio" style="text-align:left">Proyección con lo ya comprometido (fijos, cuotas y consumos cargados). No incluye gastos que todavía no cargaste. Cada mes se congela al terminar.</div>`;
+    <div class="vacio" style="text-align:left">Cada mes es lo que se paga a principios de ese mes. La proyección usa lo ya comprometido (fijos, cuotas y consumos cargados), sin gastos que todavía no cargaste. Cada mes se congela al terminar.</div>`;
 }
 
 function htmlTablaPct(lista) {
@@ -635,8 +641,10 @@ let mesSel = 0;
 
 function htmlDeuda(d) {
   const bruto = (m) => m.secciones.filter(sc => (sc.tipo === "cuotas" && sc.titulo !== "Descuento de alquiler") || sc.tipo === "unico").reduce((a, sc) => a + sc.total, 0);
-  const max = Math.max(1, ...d.meses.map(bruto));
-  const filas = d.meses.map(m => `<div class="mes" style="grid-template-columns:52px 1fr 92px;cursor:default"><span>${m.label}</span>
+  const desde = new Date().getDate() >= 15 ? 1 : 0;   // desde el 15 el mes en curso ya está pago
+  const vis = d.meses.slice(desde);
+  const max = Math.max(1, ...vis.map(bruto));
+  const filas = vis.map(m => `<div class="mes" style="grid-template-columns:52px 1fr 92px;cursor:default"><span>${m.label}</span>
     <div class="hbar"><i style="width:${Math.max(2, bruto(m) / max * 100)}%"></i></div><span>${money(bruto(m))}</span></div>`).join("");
   const grupos = {};
   d.cuotas.forEach(c => { const t = c.tarjeta || "Sin tarjeta"; (grupos[t] = grupos[t] || []).push(c); });
@@ -644,10 +652,9 @@ function htmlDeuda(d) {
     grupos[t].map(c => `<div class="sub"><span>${esc(c.concepto)} <small>· quedan ${c.restantes}${c.empieza ? ", empieza en " + c.empieza : ""}, termina en ${c.termina}</small>${c.fondo ? ` <span class="tag">del fondo</span>` : ""}</span><span>${money(c.monto)} <button class="lapiz" style="width:auto;padding:0 8px;font-size:11px" onclick="fondoCuota(${c.fila}, ${c.fondo ? "false" : "true"})">${c.fondo ? "Quitar del fondo" : "Al fondo"}</button></span></div>`).join("")).join("") || `<div class="vacio">Sin cuotas</div>`;
   return `
     <div class="big" style="background:var(--sand)"><small>Deuda total en cuotas</small><b>${money(d.total)}</b></div>
-    ${htmlResumen()}
     ${htmlControlConsumos()}
     <h2>Compromisos mensuales</h2>
-    <div class="card">${filas}<div class="vacio" style="text-align:left;padding-bottom:0">Cuotas, préstamo y consumos de un pago. No incluye fijos ni el descuento de alquiler.</div></div>
+    <div class="card">${filas}<div class="vacio" style="text-align:left;padding-bottom:0">Cada mes es lo que se paga a principios de ese mes. Cuotas, préstamo y consumos de un pago; no incluye fijos ni el descuento de alquiler.</div></div>
     <h2>Tus cuotas</h2>
     <div class="card">${lista}</div>`;
 }
@@ -1226,7 +1233,7 @@ async function fijoConfirmar(alcance) {
   try {
     const d = await api(f.accion === "borrar" ? "borrarFijo" : "editarFijo", { fila: f.fila, mes: f.mes, alcance, nombre: f.nombre, monto: f.monto });
     const key = f.mes; fijoEd = null;
-    objTodos = (d.pasados || []).concat(d.meses);
+    objTodos = (d.pasados || []).concat(d.meses.slice(d.vigente || 0));
     objIdx = Math.max(0, objTodos.findIndex(x => x.key === key));
     cache.objetivo = d;
     $("vista").innerHTML = htmlObjetivo(d);
