@@ -89,7 +89,7 @@ function leerFlujo() {
 // Cada mes muestra lo que se PAGA ese mes. Un consumo o una cuota nueva se paga por primera vez
 // el mes siguiente a cargarla (o dos meses después si se tilda "siguiente resumen"), así que cargar
 // cosas hoy no mueve el resultado del mes en curso.
-const META_AHORRO = 0.2; // objetivo: ahorrar el 20% del ingreso
+const META_AHORRO = 0.15; // objetivo: ahorrar el 15% del ingreso (desde dic 2026; la idea es subir de a poco hasta 20%)
 const LIMITE_CUOTAS = 0.10;   // tope sano de cuotas sobre el ingreso (amarillo desde acá)
 const ALERTA_CUOTAS = 0.15;   // rojo desde acá
 const FONDO_PAGOS = false;    // el fondo de Mercado Pago ya NO se usa para pagar facturas (solo "Se paga del fondo" en consumos de tarjeta)
