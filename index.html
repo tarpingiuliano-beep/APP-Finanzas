@@ -229,7 +229,7 @@ function semCuotas(p, lim, alerta) { return p >= (alerta || 0.15) ? "var(--bad)"
 function cuandoVto(dias) { return dias < 0 ? "vencida" : dias === 0 ? "hoy" : dias === 1 ? "mañana" : "en " + dias + " días"; }
 
 function htmlInicio(d) {
-  const ah = ahorroDe(d.ingreso, d.resultado), ahorro = ah.monto, disp = d.resultado - ahorro;
+  const ah = ahorroDe(d.ingreso, d.resultado, d.metaPct), ahorro = ah.monto, disp = d.resultado - ahorro;
   const pend = d.pendientes || [];
   const lista = pend.length ? pend.map((v, i) => `<div id="vf${i}"><div class="venc"><div>${esc(v.concepto)}<small>${v.fecha}</small></div>
       <div style="text-align:right">${money2(v.monto)}<br><span class="pill ${v.dias <= 0 ? "hoy" : ""}">${cuandoVto(v.dias)}</span>
@@ -255,8 +255,8 @@ function htmlInicio(d) {
     <h2>Tarjeta</h2>
     <div class="big ${d.margenUnico >= 0 ? "pos" : "neg"}"><small>${d.margenUnico >= 0 ? "Podés gastar con tarjeta" : "Ya te pasaste con la tarjeta"} · se paga en ${d.mes}</small><b>${money(Math.abs(d.margenUnico))}</b></div>
     <div class="nota" style="margin:6px 4px 0">${d.margenUnico >= 0
-      ? `Es lo que queda de tu ingreso de ${d.mes} después de fijos, cuotas, ahorro (${pct(META_AH)}) y los consumos de un pago ya cargados.`
-      : `Entre fijos, cuotas, ahorro (${pct(META_AH)}) y consumos de un pago ya cargados superás tu ingreso de ${d.mes} por esta cifra: o recortás gastos, o ahorrás menos.`}</div>
+      ? `Es lo que queda de tu ingreso de ${d.mes} después de fijos, cuotas, ahorro (${pct(d.metaPct)}) y los consumos de un pago ya cargados.`
+      : `Entre fijos, cuotas, ahorro (${pct(d.metaPct)}) y consumos de un pago ya cargados superás tu ingreso de ${d.mes} por esta cifra: o recortás gastos, o ahorrás menos.`}</div>
     <div class="card" style="margin-top:10px">
       <div class="row"><span>Cuotas sobre el ingreso</span><span style="color:${pc}"><b>● ${pct(d.pctCuotas)}</b> <small>${txtCu} (tope ${pct(d.limiteCuotas)})</small></span></div>
       <div class="row"><span>Pagos únicos ya gastados</span><span>${money(d.pagoUnico)} <small>(${pct(d.pctUnico)})</small></span></div>
@@ -535,7 +535,7 @@ function htmlObjetivo(d) {
     const ah = ap[m.key] || 0, libre = m.resultado;
     return `<div class="sec" style="margin-top:8px"><span>${esc(m.labelLargo)}${m.estado === "cerrado" ? "" : ' <small style="font-weight:400">(proyectado)</small>'}</span><span>${money(ah)} <small style="font-weight:400">ahorrado</small></span></div>
       <div class="sub"><span>Libre después de fijos, cuotas y únicos</span><span style="color:${libre >= 0 ? "var(--ok)" : "var(--bad)"}">${money(libre)}</span></div>
-      <div class="sub"><span>Meta (${pct(META_AH)} del ingreso)</span><span>${money(m.meta)}</span></div>`;
+      <div class="sub"><span>Meta (${pct(m.metaPct)} del ingreso)</span><span>${money(m.meta)}</span></div>`;
   };
   return `
     <div class="big" style="background:${color}"><small>Ahorrado de verdad (aportes registrados en Inversión)</small><b>${money(d.aportadoTotal || 0)}</b></div>
@@ -545,7 +545,7 @@ function htmlObjetivo(d) {
     </div>
     <h2>${esc(m0.labelLargo)}: tu meta de ahorro</h2>
     <div class="card">
-      <div class="row"><span>Meta del mes (${pct(META_AH)} del ingreso)</span><span>${money(metaMes)}</span></div>
+      <div class="row"><span>Meta del mes (${pct(m0.metaPct)} del ingreso)</span><span>${money(metaMes)}</span></div>
       <div class="row"><span>Aportado hasta ahora</span><span><b>${money(hecho)}</b></span></div>
       <div class="hbar" style="height:12px;margin:6px 0 4px"><i style="width:${Math.max(0, Math.min(100, metaMes ? hecho / metaMes * 100 : 0))}%"></i></div>
       <div class="row"><span>${hecho >= metaMes ? "Meta cumplida" : "Te falta aportar"}</span><span style="color:${hecho >= metaMes ? "var(--ok)" : "var(--bad)"}">${money(Math.max(0, metaMes - hecho))}</span></div>
@@ -573,8 +573,8 @@ function htmlTablaPct(lista) {
 }
 
 // Ahorro del mes: el 20% si se llega; si no, el porcentaje entero más alto que alcanza con lo que queda del ingreso.
-const META_AH = 0.15;   // meta de ahorro (igual que META_AHORRO del backend)
-function ahorroDe(ingreso, resultado) {
+function ahorroDe(ingreso, resultado, mp) {
+  const META_AH = mp || 0.15;
   if (!ingreso || resultado <= 0) return { p: 0, monto: 0 };
   const meta = ingreso * META_AH;
   if (resultado >= meta) return { p: Math.round(META_AH * 100), monto: meta };
@@ -585,9 +585,9 @@ function ahorroDe(ingreso, resultado) {
 // Porcentaje de ahorro que sí se puede sostener: lo que queda del ingreso, redondeado hacia abajo, hasta el 20%.
 function ahorroRecomendado(m) {
   if (m.resultado <= 0 || !m.ingreso) return { txt: "0%", nota: "Este mes los compromisos superan el ingreso: no queda margen para ahorrar." };
-  if (m.vsMeta >= 0) return { txt: `${pct(META_AH)} · ${money(m.meta)}`, nota: `Llegás a la meta y te sobran ${money(m.vsMeta)}.` };
+  if (m.vsMeta >= 0) return { txt: `${pct(m.metaPct)} · ${money(m.meta)}`, nota: `Llegás a la meta y te sobran ${money(m.vsMeta)}.` };
   const p = Math.max(0, Math.floor(m.resultado / m.ingreso * 100));
-  return { txt: `${p}% · ${money(m.ingreso * p / 100)}`, nota: `Con este mes no llegás al ${pct(META_AH)}; lo máximo que podés ahorrar es ${pct(m.resultado / m.ingreso)} (${money(m.resultado)}). Recomiendo ${p}% para no quedar justo.` };
+  return { txt: `${p}% · ${money(m.ingreso * p / 100)}`, nota: `Con este mes no llegás al ${pct(m.metaPct)}; lo máximo que podés ahorrar es ${pct(m.resultado / m.ingreso)} (${money(m.resultado)}). Recomiendo ${p}% para no quedar justo.` };
 }
 
 // Cambio de una sección contra el mes anterior: verde si baja, rojo si sube.
@@ -624,7 +624,7 @@ function htmlObjMes() {
       <div class="sec"><span>Total a pagar</span><span>${money(m.total)}</span></div>
       <div class="sec"><span>Te queda</span><span style="color:${m.resultado >= 0 ? "var(--ok)" : "var(--bad)"}">${money(m.resultado)}</span></div>
       <div class="row"><span>Cuotas sobre el ingreso</span><span style="color:${semCuotas(m.ingreso ? (m.cuotas || 0) / m.ingreso : 0)}"><b>● ${pct(m.ingreso ? (m.cuotas || 0) / m.ingreso : 0)}</b></span></div>
-      <div class="row"><span>Meta de ahorro (${pct(META_AH)} del ingreso)</span><span>${money(m.meta)}</span></div>
+      <div class="row"><span>Meta de ahorro (${pct(m.metaPct)} del ingreso)</span><span>${money(m.meta)}</span></div>
       <div class="row"><span><b>Ahorro recomendado</b></span><span><b>${rec.txt}</b></span></div>
       <div class="nota" style="margin:2px 0 0">${rec.nota}</div>
     </div>`;

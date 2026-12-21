@@ -89,7 +89,8 @@ function leerFlujo() {
 // Cada mes muestra lo que se PAGA ese mes. Un consumo o una cuota nueva se paga por primera vez
 // el mes siguiente a cargarla (o dos meses después si se tilda "siguiente resumen"), así que cargar
 // cosas hoy no mueve el resultado del mes en curso.
-const META_AHORRO = 0.15; // objetivo: ahorrar el 15% del ingreso (desde dic 2026; la idea es subir de a poco hasta 20%)
+// Meta de ahorro escalonada (decidido 21-dic-2026): ene 7% -> feb 10% -> mar 13% -> abr en adelante 15%.
+function metaPctDe(key) { return key <= "2027-01" ? 0.07 : key === "2027-02" ? 0.10 : key === "2027-03" ? 0.13 : 0.15; }
 const LIMITE_CUOTAS = 0.10;   // tope sano de cuotas sobre el ingreso (amarillo desde acá)
 const ALERTA_CUOTAS = 0.15;   // rojo desde acá
 const FONDO_PAGOS = false;    // el fondo de Mercado Pago ya NO se usa para pagar facturas (solo "Se paga del fondo" en consumos de tarjeta)
@@ -213,11 +214,11 @@ function proyectar(n) {
     secciones.forEach(sc => { sc.total = sc.items.reduce((a, x) => a + x.monto, 0); });
     const suma = (tipo) => secciones.filter(sc => sc.tipo === tipo).reduce((a, sc) => a + sc.total, 0);
     const total = secciones.filter(sc => sc.tipo !== "fondo").reduce((a, sc) => a + sc.total, 0);   // lo que sale del fondo no resta del sueldo
-    const meta = ingreso * META_AHORRO, resultado = ingreso - total;
+    const metaPct = metaPctDe(key), meta = ingreso * metaPct, resultado = ingreso - total;
     meses.push({
       key: key, label: MESES_ES[m0] + " " + String(anio).slice(2), labelLargo: MESES_LARGO[m0] + " " + anio, estado: k === 0 ? "actual" : "futuro",
       ingreso: ingreso, fijos: suma("fijos"), cuotas: suma("cuotas"), unico: suma("unico"), fondo: suma("fondo"), secciones: secciones,
-      total: total, resultado: resultado, pct: ingreso ? resultado / ingreso : 0, meta: meta, vsMeta: resultado - meta,
+      total: total, resultado: resultado, pct: ingreso ? resultado / ingreso : 0, meta: meta, metaPct: metaPct, vsMeta: resultado - meta,
       pctCuotas: ingreso ? suma("cuotas") / ingreso : 0, pctUnico: ingreso ? suma("unico") / ingreso : 0, yaEnFijos: dup,
       margenUnico: ingreso - suma("fijos") - suma("cuotas") - meta - suma("unico")   // lo que queda para pagos únicos sin tocar la meta de ahorro
     });
@@ -293,7 +294,7 @@ function apiInicio() {
   return {
     mes: m.labelLargo, ingreso: m.ingreso, fijos: m.fijos, cuotas: m.cuotas,
     pagoUnico: m.unico, resultado: m.resultado,
-    margenUnico: m.margenUnico, meta: m.meta, pctCuotas: m.pctCuotas, pctUnico: m.pctUnico, limiteCuotas: LIMITE_CUOTAS, alertaCuotas: ALERTA_CUOTAS,
+    margenUnico: m.margenUnico, meta: m.meta, metaPct: m.metaPct, pctCuotas: m.pctCuotas, pctUnico: m.pctUnico, limiteCuotas: LIMITE_CUOTAS, alertaCuotas: ALERTA_CUOTAS,
     pendientes: pp.pendientes, totalPendiente: pp.total, diaSugerido: pp.diaSugerido, retiro: pp.retiro,
     vencimientos: vencimientos.slice(0, 10),
     recordatorios: recordatoriosCarga(hoy),
