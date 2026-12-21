@@ -243,15 +243,7 @@ function htmlInicio(d) {
   const txtCu = d.pctCuotas >= d.alertaCuotas ? "por encima de la alerta" : d.pctCuotas >= d.limiteCuotas ? "en el tope" : "dentro del tope sano";
   return `
     <div id="ctlCard">${htmlControl(d.control)}</div>
-    <div class="big ${d.margenUnico >= 0 ? "pos" : "neg"}"><small>${d.margenUnico >= 0 ? "Podés gastar con tarjeta" : "Ya te pasaste con la tarjeta"} · se paga en ${d.mes}</small><b>${money(Math.abs(d.margenUnico))}</b></div>
-    <div class="nota" style="margin:6px 4px 0">${d.margenUnico >= 0
-      ? `Es lo que queda de tu ingreso de ${d.mes} después de fijos, cuotas, ahorro (${pct(0.2)}) y los consumos de un pago ya cargados.`
-      : `Entre fijos, cuotas, ahorro (${pct(0.2)}) y consumos de un pago ya cargados superás tu ingreso de ${d.mes} por esta cifra: o recortás gastos, o ahorrás menos.`}</div>
-    <div class="card" style="margin-top:10px">
-      <div class="row"><span>Cuotas sobre el ingreso</span><span style="color:${pc}"><b>● ${pct(d.pctCuotas)}</b> <small>${txtCu} (tope ${pct(d.limiteCuotas)})</small></span></div>
-      <div class="row"><span>Pagos únicos ya gastados</span><span>${money(d.pagoUnico)} <small>(${pct(d.pctUnico)})</small></span></div>
-    </div>
-    <div class="big ${disp >= 0 ? "pos" : "neg"}" style="margin-top:12px"><small>Te queda en ${d.mes} (después de ahorrar)</small><b>${money(disp)}</b></div>
+    <div class="big ${disp >= 0 ? "pos" : "neg"}" ><small>Te queda en ${d.mes} (después de ahorrar)</small><b>${money(disp)}</b></div>
     <div class="card">
       <div class="row"><span>Ingreso neto</span><span>${money(d.ingreso)}</span></div>
       <div class="row"><span>Fijos</span><span>${money(d.fijos)}</span></div>
@@ -260,6 +252,15 @@ function htmlInicio(d) {
       <div class="row"><span>Ahorro recomendado (${ah.p}%)</span><span>${money(ahorro)}</span></div>
     </div>
     <div class="nota">Es lo que pagás este mes. Lo que cargues ahora entra desde el mes que viene (o el siguiente, si marcás "siguiente resumen").</div>
+    <h2>Tarjeta</h2>
+    <div class="big ${d.margenUnico >= 0 ? "pos" : "neg"}"><small>${d.margenUnico >= 0 ? "Podés gastar con tarjeta" : "Ya te pasaste con la tarjeta"} · se paga en ${d.mes}</small><b>${money(Math.abs(d.margenUnico))}</b></div>
+    <div class="nota" style="margin:6px 4px 0">${d.margenUnico >= 0
+      ? `Es lo que queda de tu ingreso de ${d.mes} después de fijos, cuotas, ahorro (${pct(0.2)}) y los consumos de un pago ya cargados.`
+      : `Entre fijos, cuotas, ahorro (${pct(0.2)}) y consumos de un pago ya cargados superás tu ingreso de ${d.mes} por esta cifra: o recortás gastos, o ahorrás menos.`}</div>
+    <div class="card" style="margin-top:10px">
+      <div class="row"><span>Cuotas sobre el ingreso</span><span style="color:${pc}"><b>● ${pct(d.pctCuotas)}</b> <small>${txtCu} (tope ${pct(d.limiteCuotas)})</small></span></div>
+      <div class="row"><span>Pagos únicos ya gastados</span><span>${money(d.pagoUnico)} <small>(${pct(d.pctUnico)})</small></span></div>
+    </div>
     ${recordatorios(d)}
     <h2>A pagar el día de pago · ${money2(d.totalPendiente || 0)}</h2>
     <div class="card">${lista}${sug}${ret}</div>
@@ -521,12 +522,12 @@ function escucharEnPrimerPlano() {
 if (pushActivo()) escucharEnPrimerPlano();
 
 // ---- Objetivo: ahorro proyectado a 12 meses contra la meta (20% del ingreso) ----
-let objIdx = null, objTodos = [];
+let objIdx = null, objTodos = [], objPrimero = 0;
 const pct = (x) => (x * 100).toFixed(1).replace(".", ",") + "%";
 
 function htmlObjetivo(d) {
   const vi = d.vigente || 0, meses = d.meses.slice(vi), cerrados = d.pasados || [], ap = d.aportes || {};
-  objTodos = cerrados.concat(meses);
+  objTodos = cerrados.concat(meses); objPrimero = cerrados.length;
   if (objIdx === null) objIdx = cerrados.length;
   const m0 = meses[0], hecho = ap[m0.key] || 0, metaMes = Math.round(m0.meta);
   const color = d.aportadoTotal > 0 ? "var(--green)" : "var(--sand)";
@@ -551,9 +552,11 @@ function htmlObjetivo(d) {
       <div class="nota" style="margin:2px 0 0">Se suma cuando registrás una compra o un aporte en Inversión. "Libre" (abajo) es lo que te sobra en el papel; "ahorrado" es lo que realmente pusiste.</div>
     </div>
     <h2>Mes por mes</h2>
-    <div class="card">${cerrados.concat(meses).map(fila).join("")}</div>
+    <div class="card">${meses.map(fila).join("")}
+      ${cerrados.length ? `<details style="margin-top:10px"><summary style="cursor:pointer;color:var(--muted)">Ver meses anteriores (${cerrados.length}) · ya suman en "Ahorrado de verdad"</summary>${cerrados.map(fila).join("")}</details>` : ""}</div>
     <h2>Cuotas y pagos únicos sobre el ingreso</h2>
-    <div class="card">${htmlTablaPct(cerrados.concat(meses))}
+    <div class="card">${htmlTablaPct(meses)}
+      ${cerrados.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;color:var(--muted)">Ver meses anteriores</summary>${htmlTablaPct(cerrados)}</details>` : ""}
       <div class="nota" style="margin:8px 0 0">Tope sano de cuotas: ${pct(0.10)} · alerta desde ${pct(0.15)}.</div></div>
     <h2>Detalle de un mes</h2>
     <div id="objMes">${htmlObjMes()}</div>
@@ -599,7 +602,9 @@ function variacion(sc, prevMes) {
 
 function htmlObjMes() {
   const m = objTodos[objIdx];
-  const chips = objTodos.map((x, i) => `<button class="chip ${i === objIdx ? "on" : ""} ${x.estado}" onclick="selObj(${i})">${x.label}</button>`).join("");
+  const desde = objIdx < objPrimero ? 0 : objPrimero;   // por defecto solo desde el mes en curso; los anteriores aparecen al elegir "‹ Anteriores" o con la flecha
+  const chips = (desde > 0 && objPrimero > 0 ? "" : objPrimero > 0 ? `<button class="chip" onclick="selObj(${objPrimero - 1})">‹ Anteriores</button>` : "")
+    + objTodos.map((x, i) => i < desde ? "" : `<button class="chip ${i === objIdx ? "on" : ""} ${x.estado}" onclick="selObj(${i})">${x.label}</button>`).join("");
   const estado = m.estado === "cerrado" ? "Cerrado" : m.estado === "actual" ? "En curso" : "Proyectado";
   const prevMes = objIdx > 0 ? objTodos[objIdx - 1] : null;
   const sec = m.secciones.map(sc => (sc.tipo === "fondo"
@@ -878,6 +883,7 @@ function htmlHoras(d) {
     <div class="row"><span>Horas × valor hora</span><span>${money(d.montoHoras)}</span></div>
     <div class="row"><span>Monotributo</span><span>${money(d.monotributo)}</span></div>
     <div class="row"><span>Obra social / prepaga</span><span>${money(d.obraSocial)}</span></div>
+    ${d.aguinaldoTotal ? `<div class="row"><span>Adicional de aguinaldo <small>(base ya facturada: ${d.aguinaldoBase} hs · excedente: ${hh(d.aguinaldoExtra)} hs)</small></span><span>${money(d.adicionalAguinaldo)}</span></div>` : ""}
   </div>
   <h2>Valores vigentes</h2>
   <div class="card">
@@ -962,6 +968,7 @@ function imprimirHoras() {
     <tr style="font-weight:700"><td colspan="5">Total horas</td><td>${hh(d.horas)}</td><td>${money(d.montoHoras)}</td></tr>
     ${pie("Cuota monotributo", money(d.monotributo))}
     ${pie("Medicina prepaga", money(d.obraSocial))}
+    ${d.aguinaldoTotal ? pie("Adicional de aguinaldo: base ya facturada " + d.aguinaldoBase + " hs (" + money(d.aguinaldoFacturado) + "); excedente " + hh(d.aguinaldoExtra) + " hs × valor hora ÷ 2", money(d.adicionalAguinaldo)) : ""}
     ${pie("TOTAL FACTURA", money(d.total), true)}</table>`;
   window.print();
 }

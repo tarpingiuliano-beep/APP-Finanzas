@@ -841,7 +841,7 @@ function _leerJornadas() {
 function leerParametros() { return memo('par', _leerParametros); }
 function _leerParametros() {
   const h = hojaParametros();
-  const out = { valorHora: [], monotributo: [], obraSocial: [] };
+  const out = { valorHora: [], monotributo: [], obraSocial: [], aguinaldoHorasBase: [] };
   if (h.getLastRow() < 2) return out;
   h.getRange(2, 1, h.getLastRow() - 1, 3).getValues().forEach(r => {
     const f = aFecha(r[1]), c = String(r[0]).trim();
@@ -900,10 +900,22 @@ function apiFacturacion(d) {
   const anio = Number(mes.slice(0, 4)), mes0 = Number(mes.slice(5, 7)) - 1;
   const c = calcularMes(anio, mes0);
   const sig = new Date(anio, mes0 + 1, 1);
+  // Adicional de aguinaldo: solo en la factura de diciembre. La base ya facturada son N horas (Parametros: aguinaldoHorasBase,
+  // con fecha dentro de ese mes); cada hora por encima de la base suma valor hora / 2 (50% del mejor mes, solo horas).
+  let adicional = 0, aguiTotal = 0, aguiFact = 0, base = 0, extra = 0;
+  if (mes0 === 11) {
+    const reg = leerParametros().aguinaldoHorasBase.filter(x => x.desde.slice(0, 7) === mes).pop();
+    base = reg ? reg.valor : 0;
+    const vh = vigente(leerParametros().valorHora, fechaTxt(new Date(anio, 11, 31)));
+    aguiFact = Math.round(base * vh / 2);
+    aguiTotal = Math.round(c.montoHoras / 2);
+    extra = Math.max(0, c.horas - base);
+    adicional = base ? Math.max(0, aguiTotal - aguiFact) : aguiTotal;
+  }
   return {
     mes: mes, label: MESES_LARGO[mes0] + " " + anio, cobra: MESES_LARGO[sig.getMonth()] + " " + sig.getFullYear(),
     dias: c.dias, horas: c.horas, montoHoras: c.montoHoras, monotributo: c.monotributo, obraSocial: c.obraSocial,
-    total: c.total, valores: c.valores
+    adicionalAguinaldo: adicional, aguinaldoTotal: aguiTotal, aguinaldoFacturado: aguiFact, aguinaldoBase: base, aguinaldoExtra: extra, total: c.total + adicional, valores: c.valores
   };
 }
 
