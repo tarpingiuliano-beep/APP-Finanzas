@@ -95,6 +95,8 @@ const ALERTA_CUOTAS = 0.15;   // rojo desde acá
 const FONDO_PAGOS = false;    // el fondo de Mercado Pago ya NO se usa para pagar facturas (solo "Se paga del fondo" en consumos de tarjeta)
 const PRECIO_SESION = 60000; // psicoanalista: valor por sesión (una por viernes)
 const PRIMER_MES_SESIONES = "2026-11";
+// Ajuste de sesiones por mes (+/-): la sesión del viernes 1/1/2027 se adelantó y entra en diciembre, así que enero tiene 4.
+const PSICO_AJUSTE = { "2027-01": -1 };
 let MEMO = {};
 function memo(k, fn) { if (!(k in MEMO)) MEMO[k] = fn(); return MEMO[k]; }
 
@@ -179,7 +181,7 @@ function proyectar(n) {
 
     const secciones = [];
     secciones.push({ titulo: "Fijos", tipo: "fijos", items: cf.items.filter(f => (!f.desde || key >= f.desde) && (!f.hasta || key <= f.hasta)).map(f => {
-      if (f.psico && key >= PRIMER_MES_SESIONES) { const v = viernesDelMes(anio, m0); return { nombre: "Psicoanalista (" + v + " viernes)", monto: PRECIO_SESION * v }; }
+      if (f.psico && key >= PRIMER_MES_SESIONES) { const v = viernesDelMes(anio, m0) + (PSICO_AJUSTE[key] || 0); return { nombre: "Psicoanalista (" + v + " viernes)", monto: PRECIO_SESION * v }; }
       return f.editable ? { nombre: f.nombre, monto: f.monto, fila: f.fila } : { nombre: f.nombre, monto: f.monto };
     }) });
 
