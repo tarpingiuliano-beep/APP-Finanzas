@@ -516,7 +516,12 @@ function planFijoFactura(concepto, monto, mes, fijoFila, alcance) {
     x = items.filter(f => f.fila === Number(fijoFila))[0];
     if (!x) throw new Error("No encuentro ese fijo");
     if (!x.editable) return { tipo: "incluido", mes: mes };
-    if (!activo(x)) throw new Error("Ese fijo no está activo en " + mes);
+    if (!activo(x)) {   // el elegido ya terminó (o todavía no empezó): usar el fijo del mismo nombre que sí está activo ese mes
+      const alt = items.filter(f => normTxt(f.nombre) === normTxt(x.nombre) && activo(f))[0];
+      if (!alt) throw new Error("Ese fijo no está activo en " + mes);
+      x = alt;
+      if (!x.editable) return { tipo: "incluido", mes: mes };
+    }
   } else if (fijoFila !== "nuevo") {
     const cand = items.filter(f => { const m = normTxt(f.nombre); return m && (m === n || m.indexOf(n) >= 0 || n.indexOf(m) >= 0); });
     const exacto = cand.filter(f => normTxt(f.nombre) === n);
